@@ -93,16 +93,43 @@ function buildToolsSchema(specPipe) {
 function parseRoots(argv, envRoot) {
   const roots = [];
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--root" && i + 1 < argv.length) {
+    if (argv[i] === "--root") {
+      if (i + 1 >= argv.length) {
+        throw new Error("--root needs a folder");
+      }
       roots.push(argv[++i]);
     } else if (argv[i].startsWith("--root=")) {
       roots.push(argv[i].slice("--root=".length));
     }
   }
-  if (typeof envRoot === "string") roots.push(...envRoot.split(delimiter));
-  const given = roots.map((r) => r.trim()).filter(Boolean);
-  // A root that cannot be resolved allows nothing, as in the native server.
-  return { limited: given.length > 0, dirs: given.map((r) => realPath(r)).filter((r) => r !== null) };
+  if (typeof envRoot === "string" && envRoot.length > 0) {
+    roots.push(...envRoot.split(delimiter));
+  }
+  if (roots.length === 0) {
+    return { limited: false, dirs: [] };
+  }
+  const dirs = [];
+  for (const raw of roots) {
+    const dir = raw.trim();
+    if (!dir) {
+      throw new Error(`--root '${dir}' is not a folder`);
+    }
+    const real = realPath(dir);
+    if (real === null) {
+      throw new Error(`--root '${dir}' cannot be resolved`);
+    }
+    let isDir = false;
+    try {
+      isDir = lstatSync(real).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (!isDir) {
+      throw new Error(`--root '${dir}' is not a folder`);
+    }
+    dirs.push(real);
+  }
+  return { limited: true, dirs };
 }
 
 /** Most symlinks followed while resolving one path, as Linux's own limit. */
