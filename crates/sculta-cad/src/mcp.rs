@@ -259,10 +259,25 @@ fn load_step_bytes_arg(args: &Value, roots: &[PathBuf]) -> std::result::Result<V
 fn load_script_text_arg(args: &Value, roots: &[PathBuf]) -> std::result::Result<String, String> {
     let input = req_str(args, "input")?;
     let trimmed = input.trim();
-    if !trimmed.contains('\n') {
+    if !trimmed.is_empty() && !trimmed.contains('\n') {
         let p = Path::new(trimmed);
-        if p.exists() && p.is_file() {
+        let looks_like_path = p.is_absolute()
+            || trimmed.starts_with("./")
+            || trimmed.starts_with("../")
+            || trimmed.starts_with(".\\")
+            || trimmed.starts_with("..\\")
+            || trimmed.ends_with(".sculta")
+            || trimmed.ends_with(".pipe");
+        if looks_like_path {
             check_root(roots, trimmed, "input path")?;
+            if p.exists() && p.is_file() {
+                return std::fs::read_to_string(p)
+                    .map_err(|e| format!("failed to read '{trimmed}': {e}"));
+            }
+        } else if (roots.is_empty() || check_root(roots, trimmed, "input path").is_ok())
+            && p.exists()
+            && p.is_file()
+        {
             return std::fs::read_to_string(p)
                 .map_err(|e| format!("failed to read '{trimmed}': {e}"));
         }

@@ -18,7 +18,9 @@ pub fn canonical_path(p: &Path) -> Result<PathBuf, String> {
     let mut abs = if p.is_absolute() {
         p.to_path_buf()
     } else {
-        std::env::current_dir().unwrap_or_default().join(p)
+        std::env::current_dir()
+            .map_err(|e| format!("cannot resolve current directory for '{}': {e}", p.display()))?
+            .join(p)
     };
     for _ in 0..MAX_SYMLINK_HOPS {
         let mut cur = abs.as_path();

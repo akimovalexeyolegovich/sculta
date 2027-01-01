@@ -63,14 +63,15 @@ def _ensure_executable(candidate: Path) -> str | None:
         return str(candidate)
 
     # Fallback for noexec mounts (e.g. /mnt/data in ChatGPT VM or read-only layers):
-    # copy to a writable temp directory and mark executable.
-    tmp_bin = Path(tempfile.gettempdir()) / "sculta"
+    # copy to a private temporary directory and mark executable.
     try:
-        if tmp_bin.resolve() != candidate.resolve():
-            shutil.copy2(candidate, tmp_bin)
-        os.chmod(tmp_bin, 0o755)
+        tmp_dir = Path(tempfile.mkdtemp(prefix="sculta_bin_"))
+        tmp_bin = tmp_dir / "sculta"
+        shutil.copy2(candidate, tmp_bin)
+        os.chmod(tmp_bin, 0o700)
         if _is_runnable(tmp_bin):
             return str(tmp_bin)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
     except OSError:
         pass
     return None

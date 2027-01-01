@@ -76,8 +76,11 @@ unsafe fn read_utf8(ptr: *const u8, len: usize) -> Result<String, String> {
 /// When `len > 0` and `ptr` is non-null, `ptr` must be valid for reads of `len` bytes for the
 /// duration of this call.
 unsafe fn read_bytes(ptr: *const u8, len: usize) -> Result<Vec<u8>, String> {
-    if len == 0 || ptr.is_null() {
+    if len == 0 {
         return Ok(Vec::new());
+    }
+    if ptr.is_null() {
+        return Err("null pointer with non-zero length".to_string());
     }
     if len > isize::MAX as usize {
         return Err(format!("slice length {len} exceeds isize::MAX"));
@@ -862,9 +865,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn read_utf8_rejects_null_pointer_with_nonzero_len() {
-        // SAFETY: Passing a null pointer is explicitly handled by `read_utf8`'s null check.
+    fn read_utf8_and_bytes_reject_null_pointer_with_nonzero_len() {
+        // SAFETY: Passing a null pointer is explicitly handled by the null check.
         let err = unsafe { read_utf8(std::ptr::null(), 4) }.unwrap_err();
+        assert!(err.contains("null pointer"), "{err}");
+        // SAFETY: Passing a null pointer is explicitly handled by the null check.
+        let err = unsafe { read_bytes(std::ptr::null(), 4) }.unwrap_err();
         assert!(err.contains("null pointer"), "{err}");
     }
 

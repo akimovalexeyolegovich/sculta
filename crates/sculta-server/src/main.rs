@@ -190,7 +190,7 @@ impl HttpResponse {
 
     fn write_to(&self, stream: &mut TcpStream) {
         let mut head = format!(
-            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
             self.status,
             self.reason,
             self.content_type,
@@ -513,7 +513,14 @@ fn handle_connection(mut stream: TcpStream, workers: usize) {
             return;
         }
         if let Some((k, v)) = trimmed.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim().to_string();
+            if key == "content-length" && headers.contains_key("content-length") {
+                HttpResponse::json(400, "Bad Request", json!({ "error": "duplicate Content-Length header" }))
+                    .write_to(&mut stream);
+                return;
+            }
+            headers.insert(key, val);
         }
         if headers.len() > 64 {
             HttpResponse::json(431, "Request Header Fields Too Large", json!({ "error": "too many headers" })).write_to(&mut stream);
@@ -521,11 +528,8 @@ fn handle_connection(mut stream: TcpStream, workers: usize) {
         }
     }
 
-    if headers
-        .get("transfer-encoding")
-        .is_some_and(|te| te.to_ascii_lowercase().contains("chunked"))
-    {
-        HttpResponse::json(501, "Not Implemented", json!({ "error": "chunked transfer-encoding not supported; send Content-Length" })).write_to(&mut stream);
+    if headers.contains_key("transfer-encoding") {
+        HttpResponse::json(501, "Not Implemented", json!({ "error": "Transfer-Encoding not supported; send Content-Length" })).write_to(&mut stream);
         return;
     }
 
@@ -799,6 +803,7 @@ mod tests {
         let mut resp1 = String::new();
         c1.read_to_string(&mut resp1).unwrap();
         assert!(resp1.starts_with("HTTP/1.1 200 OK\r\n"), "got: {resp1}");
+        assert!(resp1.contains("X-Content-Type-Options: nosniff\r\n"), "got: {resp1}");
 
         // 2. Malformed Content-Length -> 400 Bad Request
         let mut c2 = TcpStream::connect(addr).unwrap();
@@ -808,6 +813,40 @@ mod tests {
         let mut resp2 = String::new();
         c2.read_to_string(&mut resp2).unwrap();
         assert!(resp2.starts_with("HTTP/1.1 400 Bad Request\r\n"), "got: {resp2}");
+
+        srv.join().unwrap();
+    }
+
+    #[test]
+    fn handle_connection_rejects_duplicate_content_length_and_transfer_encoding() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let srv = thread::spawn(move || {
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                handle_connection(stream, 2);
+            }
+        });
+
+        // 1. Duplicate Content-Length -> 400 Bad Request
+        let mut c1 = TcpStream::connect(addr).unwrap();
+        c1.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        c1.write_all(b"POST /v1/eval HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nContent-Length: 4\r\n\r\n{}")
+            .unwrap();
+        let mut resp1 = String::new();
+        c1.read_to_string(&mut resp1).unwrap();
+        assert!(resp1.starts_with("HTTP/1.1 400 Bad Request\r\n"), "got: {resp1}");
+        assert!(resp1.contains("duplicate Content-Length"), "got: {resp1}");
+
+        // 2. Non-chunked Transfer-Encoding -> 501 Not Implemented
+        let mut c2 = TcpStream::connect(addr).unwrap();
+        c2.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        c2.write_all(b"POST /v1/eval HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: gzip\r\n\r\n")
+            .unwrap();
+        let mut resp2 = String::new();
+        c2.read_to_string(&mut resp2).unwrap();
+        assert!(resp2.starts_with("HTTP/1.1 501 Not Implemented\r\n"), "got: {resp2}");
 
         srv.join().unwrap();
     }

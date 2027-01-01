@@ -758,7 +758,7 @@ section(flange, 0.0)
   const fakeBlender = join(tmp, "fake-blender.cjs");
   writeFileSync(
     fakeBlender,
-    "#!/usr/bin/env node\nconst m = process.argv.at(-1).match(/save_as_mainfile\\(filepath=(\".*\")\\)/);\nrequire(\"fs\").writeFileSync(JSON.parse(m[1]), \"BLEND\");\n",
+    "#!/usr/bin/env node\nrequire(\"fs\").writeFileSync(process.env.SCULTA_BLEND_OUT, \"BLEND\");\n",
     { mode: 0o755 }
   );
   const blendReqs = [
@@ -779,7 +779,23 @@ section(flange, 0.0)
   assert.equal(existsSync(join(tmp, "escape.stl")), false, escapeText);
   assert.equal(existsSync(join(tmp, "newdir")), false, `.blend export left the root: ${blendText}`);
   assert.ok(existsSync(join(rootDir, "x", "newdir", "b.blend")), blendText);
-  console.log("PASS 6/6: MCP --root confinement (writes, symlinks, dangling symlinks, '..' after a symlink, .blend, load())");
+  for (const [args, envExtra] of [
+    [["--root"], {}],
+    [["--root="], {}],
+    [["--root", " "], {}],
+    [["--root", join(tmp, "does-not-exist")], {}],
+    [["--root", rootDir, "--root="], {}],
+    [[], { SCULTA_MCP_ROOT: ":" }],
+    [[], { SCULTA_MCP_ROOT: `${rootDir}:` }],
+  ]) {
+    const bad = spawnSync(process.execPath, [join(ROOT, "bin", "sculta-mcp.mjs"), ...args], {
+      input: "",
+      env: { ...process.env, ...envExtra },
+      encoding: "utf-8",
+    });
+    assert.notEqual(bad.status, 0, `expected fail-closed exit for ${JSON.stringify(args)} ${JSON.stringify(envExtra)}`);
+  }
+  console.log("PASS 6/6: MCP --root confinement (writes, symlinks, dangling symlinks, '..' after a symlink, .blend, load(), fail-closed)");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
